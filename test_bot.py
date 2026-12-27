@@ -1,25 +1,50 @@
-"""Offline checks: sizing, ladder, MPPM shape, and a Monte Carlo spar
-of deployment variants under the race objective (no network)."""
+"""Offline checks: favorite selection, sizing, fee/edge math, MPPM
+shape, and a Monte Carlo spar of deployment variants (no network)."""
 import random
 import statistics
 
 import bot
 
 
+def test_favorite_band_and_fee():
+    assert bot.is_favorite(0.90)
+    assert bot.is_favorite(0.985)
+    assert not bot.is_favorite(0.50)   # coin flip: variance unpaid
+    assert not bot.is_favorite(0.995)  # no settlement edge left
+    assert abs(bot.fee_per_contract(0.95) - 0.002375) < 1e-9
+    assert bot.effective_cost(0.95) < 0.955
+
+
+def test_selection_one_side_per_event():
+    quotes = {
+        "A_YES.POLYMARKET": {"ask": 0.93, "bid": 0.92},
+        "A_NO.POLYMARKET": {"ask": 0.08, "bid": 0.07},
+        "B_NO.POLYMARKET": {"ask": 0.97, "bid": 0.96},
+        "C_YES.POLYMARKET": {"ask": 0.55, "bid": 0.54},
+        "D_YES.POLYMARKET": {"ask": 0.999, "bid": 0.998},
+    }
+    events = {"A_YES.POLYMARKET": "evt_a", "A_NO.POLYMARKET": "evt_a",
+              "B_NO.POLYMARKET": "evt_b", "C_YES.POLYMARKET": "evt_c",
+              "D_YES.POLYMARKET": "evt_d"}
+    chosen = bot.select_favorites(quotes, events)
+    assert [s for s, _ in chosen] == ["B_NO.POLYMARKET", "A_YES.POLYMARKET"]
+
+
 def test_stakes_respect_caps():
-    stakes = bot.target_stakes(100_000)
-    assert len(stakes) == len(bot.BASKET)
+    chosen = [(f"S{i}_DECEMBER_31_NO.POLYMARKET", 0.88 + 0.005 * i)
+              for i in range(20)]
+    stakes = bot.target_stakes(100_000, chosen)
     assert all(v <= 100_000 * bot.MAX_NAME_FRAC + 1 for v in stakes.values())
     assert sum(stakes.values()) <= 100_000 * bot.TARGET_DEPLOY_FRAC + 1
-    assert sum(stakes.values()) > 100_000 * 0.85
+    assert sum(stakes.values()) > 100_000 * 0.60
+    # Nearer-certain names carry larger stakes than 0.88 favorites.
+    assert stakes[chosen[-1][0]] > stakes[chosen[0][0]]
 
 
-def test_ladder_never_exceeds_cap():
-    for _symbol, cap, _w in bot.BASKET:
-        prices = [bot.ladder_price(cap, i) for i in range(30)]
-        assert prices == sorted(prices)
-        assert prices[-1] == round(cap, 3)
-        assert prices[0] < cap
+def test_increment_rounding():
+    assert bot.round_to_increment(0.935, 0.01) == 0.93
+    assert bot.round_to_increment(0.999, 0.01) == 0.99
+    assert bot.round_to_increment(0.967, 0.001) == 0.967
 
 
 def test_mppm_prefers_steady_over_lumpy():
@@ -29,22 +54,25 @@ def test_mppm_prefers_steady_over_lumpy():
     assert bot.mppm_gamma10([0.0] * 8) == 0.0
 
 
-def simulate(deploy_frac, edge, trials=4000, seed=7):
-    """Each basket name settles on day 5 at $1 with probability
-    cap+edge (the market underprices favorites by `edge`), else $0.
-    Returns (median MPPM, P(MPPM>0), 5th percentile MPPM)."""
+def simulate(deploy_frac, names=30, edge=0.004, trials=4000, seed=7):
+    """`names` favorites with asks spread 0.88..0.985, true
+    probability ask+edge, settling on day 5.
+    Returns (median MPPM, P(MPPM>0), p5 MPPM)."""
     rng = random.Random(seed)
     saved = bot.TARGET_DEPLOY_FRAC
     bot.TARGET_DEPLOY_FRAC = deploy_frac
-    stakes = bot.target_stakes(100_000)
+    chosen = [(f"S{i}_DECEMBER_31_NO.POLYMARKET", 0.88 + 0.105 * i / (names - 1))
+              for i in range(names)]
+    stakes = bot.target_stakes(100_000, chosen)
     bot.TARGET_DEPLOY_FRAC = saved
     scores = []
     for _ in range(trials):
         profit = 0.0
-        for symbol, cap, _w in bot.BASKET:
+        for symbol, ask in chosen:
             stake = stakes[symbol]
-            if rng.random() < min(0.999, cap + edge):
-                profit += stake * (1.0 / cap - 1.0)
+            contracts = stake / bot.effective_cost(ask)
+            if rng.random() < ask + edge:
+                profit += contracts - stake
             else:
                 profit -= stake
         daily = [0.0] * 4 + [profit / 100_000] + [0.0] * 3
@@ -56,20 +84,21 @@ def simulate(deploy_frac, edge, trials=4000, seed=7):
 
 
 def test_spar_deployment_variants():
-    for edge in (0.0, 0.004):
-        rows = {d: simulate(d, edge) for d in (0.4, 0.6, 0.78, 0.95)}
-        for deploy, (med, p_pos, p5) in rows.items():
-            print(f"edge={edge} deploy={deploy}: median MPPM={med:.3f} "
-                  f"P(>0)={p_pos:.2f} p5={p5:.3f}")
-    # With a small favorite edge, the chosen deployment must beat
-    # both timid and all-in variants on median score.
-    med = {d: simulate(d, 0.004)[0] for d in (0.4, 0.78, 0.95)}
-    assert med[0.78] > med[0.4]
+    for deploy in (0.3, 0.5, 0.7):
+        med, p_pos, p5 = simulate(deploy)
+        print(f"deploy={deploy}: median MPPM={med:.3f} "
+              f"P(>0)={p_pos:.2f} p5={p5:.3f}")
+    # Tournament scoring: fuller deployment raises the median score
+    # while the chance of beating par is set by the upset count.
+    assert simulate(0.7)[0] > simulate(0.3)[0] > 0
+    assert abs(simulate(0.7)[1] - simulate(0.3)[1]) < 0.05
 
 
 if __name__ == "__main__":
+    test_favorite_band_and_fee()
+    test_selection_one_side_per_event()
     test_stakes_respect_caps()
-    test_ladder_never_exceeds_cap()
+    test_increment_rounding()
     test_mppm_prefers_steady_over_lumpy()
     test_spar_deployment_variants()
     print("all checks passed")

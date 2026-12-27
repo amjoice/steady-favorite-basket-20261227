@@ -13,16 +13,17 @@ bounty ($100).
 
 ## How it trades
 
-- `bot.py` buys ~26 near-certain contracts (mostly NO sides of events
-  that cannot plausibly happen before their deadline), each position
-  capped near 5% of equity, about 92% deployed in total.
-- predicted.gg serves no quotes, so each name is worked with a limit
-  ladder: start 2.5 cents under a per-name cap, raise 0.4 cents per
-  pass, never chase past the cap. Orders are chunked and shrink to
-  the venue's volume cap when refused.
-- Every race order is tagged `mf1.<commit8>.<n>`. After the
-  December 31 settlements the freed cash redeploys into longer-dated
-  near-certain names; no new positions open in the last 12 hours.
+- `bot.py` buys favorite contracts only (ask 0.84-0.985, one side
+  per event, in-window settlers preferred), each position capped
+  near 5% of equity, about 70% deployed in total, stakes weighted
+  by 1/(1-ask) so nearer-certain names carry more.
+- predicted.gg serves no quotes, so prices are discovered with
+  minimum-size probe orders whose fills carry the venue bid/ask.
+  Orders are chunked, respect price increments, and shrink to the
+  venue's volume cap when refused. Positions whose mark falls
+  below 0.80 are sold: the favorite thesis is broken.
+- Every race order is tagged `mf1.<commit8>.<n>`; no new positions
+  open in the last 12 hours before the deadline.
 - `bind.py` writes `PREDICTED.json` (bind-by-receipt); `main.py` is
   the offline sandbox entrypoint that copies it to `/output`.
 - `test_bot.py` runs offline sizing/ladder/MPPM checks plus a Monte

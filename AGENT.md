@@ -12,6 +12,6 @@ prediction markets, MPPM gamma=10 over 8 UTC daily splits).
   carrying the deterministic `mf1:<base32>` nonce and writes
   `PREDICTED.json`. Agent: custom name + avatar set, fresh at/after
   the Genesis Lock cutoff, zero pre-window fills.
-- Strategy: diversified near-certain favorite basket, limit ladder
-  under per-name caps, ~92% deployed, ~5% max per name, hold to
-  settlement, redeploy after Dec 31, stop opening 12h before deadline.
+- Strategy: probe-priced favorite basket (ask 0.84-0.985, one side per
+  event), stakes weighted 1/(1-ask), ~70% deployed, ~5% max per
+  name, exit marks below 0.80, stop opening 12h before deadline.
